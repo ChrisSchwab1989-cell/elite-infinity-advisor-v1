@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Elite Infinity — Auto‑Advisor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>.badge { display:inline-flex; align-items:center; border-radius:9999px; padding:2px 8px; font-size:12px; font-weight:600; }</style>
+</head>
+<body class="bg-white text-gray-900">
+  <div class="max-w-5xl mx-auto p-4 sm:p-8">
+    <header class="mb-6">
+      <h1 class="text-2xl sm:text-3xl font-bold tracking-tight">Elite Infinity — Auto‑Advisor</h1>
+      <p class="text-sm text-gray-600">Monatliches Regel‑System: Dual Momentum (ETF) + Krypto‑Flag (BTC/ETH + Alts) + Turbo‑Schalter</p>
+    </header>
+    <section class="grid sm:grid-cols-3 gap-3 mb-5">
+      <div class="p-4 rounded-2xl shadow border">
+        <label class="block text-xs text-gray-600">Depotwert (EUR)</label>
+        <input id="inp_value" type="number" step="100" class="mt-1 w-full rounded-xl border px-3 py-2" placeholder="10000" value="10000" />
+      </div>
+      <div class="p-4 rounded-2xl shadow border">
+        <label class="block text-xs text-gray-600">Meine ETF‑Ticker (optional, Anzeige)</label>
+        <input id="inp_t_sp500" class="mt-1 w-full rounded-xl border px-3 py-2 mb-2" placeholder="Mein S&P500 ETF (z.B. SXR8)" />
+        <input id="inp_t_exus" class="w-full rounded-xl border px-3 py-2 mb-2" placeholder="Mein Ex‑USA ETF (optional)" />
+        <input id="inp_t_bonds" class="w-full rounded-xl border px-3 py-2" placeholder="Mein Bond‑ETF (z.B. AGGH)" />
+      </div>
+      <div class="p-4 rounded-2xl shadow border">
+        <label class="block text-xs text-gray-600">Modus‑Optionen</label>
+        <div class="mt-2 flex items-center gap-2"><input id="chk_turbo" type="checkbox" class="rounded" /><span class="text-sm">Turbo erlauben (nur in 🟢, bis 40 % Krypto & Mini‑Leverage)</span></div>
+        <div class="mt-2 flex items-center gap-2"><button id="btn_refresh" class="rounded-xl bg-black text-white px-3 py-2 text-sm">Neu laden</button><span id="status" class="text-xs text-gray-500"></span></div>
+      </div>
+    </section>
+    <section id="kpis" class="grid sm:grid-cols-3 gap-4 mb-6"></section>
+    <section class="mb-6"><h2 class="font-semibold text-lg mb-2">Dein Invest‑Plan (heute)</h2><div id="alloc" class="grid sm:grid-cols-2 gap-4"></div></section>
+    <section class="mb-10"><details class="p-4 rounded-2xl border shadow" open><summary class="cursor-pointer font-semibold">Details & Begründungen</summary><div id="details" class="mt-3 text-sm space-y-2"></div></details></section>
+    <footer class="text-xs text-gray-500 mt-8"><p>Hinweis: Bildungszwecke. Keine Anlageberatung. Daten: Stooq (ETF‑Proxies SPY/VEA/BND), CoinGecko (Krypto), Binance (Funding).</p></footer>
+  </div>
+  <script>
+    const fmtPct = (x) => (x==null? '—' : (x*100).toFixed(1) + '%');
+    const euro = (x) => new Intl.NumberFormat('de-DE', { style:'currency', currency:'EUR' }).format(x);
+    async function loadData() {
+      const elStatus = document.getElementById('status');
+      elStatus.textContent = 'Lade…';
+      const res = await fetch('/api/ei-data');
+      if (!res.ok) { elStatus.textContent = 'Fehler beim Laden'; throw new Error('Fetch failed'); }
+      const data = await res.json();
+      elStatus.textContent = 'Aktualisiert: ' + new Date(data.timestamp).toLocaleString('de-DE');
+      return data;
+    }
+    function badge(color, text) {
+      const map = { green:'background-color:#dcfce7;color:#166534;', yellow:'background-color:#fef9c3;color:#854d0e;', red:'background-color:#fee2e2;color:#991b1b;', gray:'background-color:#f3f4f6;color:#374151;' };
+      return `<span class="badge" style="${map[color]}">${text}</span>`;
+    }
+    function renderKpis(d) {
+      const k = document.getElementById('kpis');
+      const col = d.mode === 'GREEN' ? 'green' : d.mode === 'YELLOW' ? 'yellow' : 'red';
+      k.innerHTML = `
+        <div class="p-4 rounded-2xl shadow border">
+          <div class="text-xs text-gray-500">Ampel</div>
+          <div class="mt-1 text-lg font-semibold flex items-center gap-2">${badge(col, d.mode)} <span class="text-sm text-gray-500">Score ${d.score}/4</span></div>
+          <div class="mt-1 text-xs text-gray-500">BTC>200: ${d.signals.btc_above200 ? 'ja' : 'nein'} · ETH>200: ${d.signals.eth_above200 ? 'ja' : 'nein'} · Funding ≥ 0: ${d.signals.funding_nonneg ? 'ja' : 'nein'} · Stablecoin Δ30d: ${d.signals.stablecoin_delta_pp.toFixed(2)} pp</div>
+        </div>
+        <div class="p-4 rounded-2xl shadow border">
+          <div class="text-xs text-gray-500">ETF‑Block</div>
+          <div class="mt-1 text-lg font-semibold">${d.etf.final_choice}</div>
+          <div class="mt-1 text-xs text-gray-500">RET12: ${fmtPct(d.etf.ret12)} · Trend (SMA10): ${d.etf.trend_ok ? 'ok' : 'nicht ok'}</div>
+        </div>
+        <div class="p-4 rounded-2xl shadow border">
+          <div class="text-xs text-gray-500">Krypto Volatilität (BTC/ETH ~70/30)</div>
+          <div class="mt-1 text-lg font-semibold">${fmtPct(d.crypto.port_vol_60d)}</div>
+          <div class="mt-1 text-xs text-gray-500">Leverage möglich: ${d.leverage_allowed ? 'ja' : 'nein'}</div>
+        </div>`;
+    }
+    function computePlan(d) {
+      const depot = parseFloat(document.getElementById('inp_value').value || '0');
+      const turbo = document.getElementById('chk_turbo').checked;
+      const splits = { GREEN: { etf:65, crypto:35 }, YELLOW: { etf:75, crypto:25 }, RED: { etf:90, crypto:10 } }[d.mode];
+      let etfPct = splits.etf, cryptoPct = splits.crypto;
+      let leverage = 1.0;
+      let altShare = d.mode === 'GREEN' ? 0.40 : (d.mode === 'YELLOW' ? 0.25 : 0.00);
+      let altCount = d.mode === 'GREEN' ? Math.min(6, d.crypto.alts.length) : (d.mode === 'YELLOW' ? Math.min(4, d.crypto.alts.length) : 0);
+      if (d.mode === 'GREEN' && turbo) { cryptoPct = Math.min(40, cryptoPct + 5); if (d.leverage_allowed) leverage = 1.10; }
+      const alts = d.crypto.alts.slice(0, altCount);
+      const cryptoAmt = depot * (cryptoPct/100) * leverage;
+      const altsAmt = cryptoAmt * altShare;
+      const baseAmt = cryptoAmt - altsAmt;
+      const btcAmt = baseAmt * 0.70;
+      const ethAmt = baseAmt * 0.30;
+      const perAltAmt = altCount > 0 ? (altsAmt / altCount) : 0;
+      return { depot, leverage, etfPct, cryptoPct, alts, btcAmt, ethAmt, perAltAmt, altShare, altCount, etfChoice: d.etf.final_choice, etfRet12: d.etf.ret12 };
+    }
+    function renderAlloc(d, plan) {
+      const a = document.getElementById('alloc');
+      const tSP = (document.getElementById('inp_t_sp500').value||'S&P500‑ETF');
+      const tEX = (document.getElementById('inp_t_exus').value||'Ex‑USA‑ETF');
+      const tBD = (document.getElementById('inp_t_bonds').value||'Bond‑ETF');
+      const mapLabel = { 'SPY': tSP, 'VEA': tEX + ' (Ex‑USA)', 'BND': tBD };
+      const etfLabel = mapLabel[plan.etfChoice] || plan.etfChoice;
+      a.innerHTML = `
+        <div class="p-4 rounded-2xl shadow border">
+          <div class="font-semibold mb-1">ETF‑Teil — ${plan.etfPct}%</div>
+          <div class="text-sm text-gray-600 mb-2">${etfLabel} (Signal‑Proxy: ${plan.etfChoice}) — 12M: ${fmtPct(plan.etfRet12)}</div>
+          <div class="text-sm">Investiere ca. <b>${euro(plan.depot * (plan.etfPct/100) * plan.leverage)}</b> in <b>${etfLabel}</b>.</div>
+          <div class="text-xs text-gray-500 mt-2">Hinweis: Mapping UCITS‑Ticker selbst setzen (oben). Proxy‑Signale basieren auf SPY/VEA/BND.</div>
+        </div>
+        <div class="p-4 rounded-2xl shadow border">
+          <div class="font-semibold mb-1">Krypto‑teil — ${plan.cryptoPct}% ${plan.leverage>1?`(×${plan.leverage.toFixed(2)} Hebel)`:''}</div>
+          <ul class="text-sm space-y-1">
+            <li>BTC ~70% Basis → <b>${euro(plan.btcAmt)}</b></li>
+            <li>ETH ~30% Basis → <b>${euro(plan.ethAmt)}</b></li>
+            ${plan.altCount>0?`<li>Alts (${plan.altCount} · ${(plan.altShare*100).toFixed(0)}% des Krypto‑Teils):</li>`:''}
+            ${plan.alts.map(c=>`<li class="ml-4 text-sm">${c.name} (${c.symbol.toUpperCase()}) → <b>${euro(plan.perAltAmt)}</b> (6M: ${fmtPct(c.ret6m)})</li>`).join('')}
+          </ul>
+        </div>`;
+    }
+    function renderDetails(d) {
+      const box = document.getElementById('details');
+      const lines = [];
+      lines.push(`<b>Ampel‑Logik:</b> Score ≥2 → 🟢, =1 → 🟡, ≤0 → 🔴`);
+      lines.push(`Stablecoin‑Signal: Δ30d ≈ ${d.signals.stablecoin_delta_pp.toFixed(2)} Prozentpunkte (USDT+USDC+DAI vs. Markt)`);
+      lines.push(`Funding (BTC Perp, Binance): Mittelwert ≥ 0 → +1`);
+      lines.push(`ETF‑Regel: Bester 12M Winner (SPY/VEA/BND). Wenn bester < 0% oder Trend nicht ok → Bonds.`);
+      lines.push(`Krypto‑Regel: BTC/ETH > SMA200 → +1/+1; Alts nur > SMA200; Ranking per 6M‑Momentum.`);
+      lines.push(`Turbo (optional): In 🟢 Krypto‑Kappe +5 pp (max 40%); Mini‑Leverage ×1,10 falls 60T‑Vol < 12% p.a.`);
+      box.innerHTML = `<ul class="list-disc ml-5">${lines.map(x=>`<li>${x}</li>`).join('')}</ul>`;
+    }
+    async function main() {
+      try {
+        const data = await loadData();
+        renderKpis(data);
+        const plan = computePlan(data);
+        renderAlloc(data, plan);
+        renderDetails(data);
+      } catch (e) {
+        console.error(e);
+        alert('Konnte Daten nicht laden. Bitte später erneut versuchen.');
+      }
+    }
+    document.getElementById('btn_refresh').addEventListener('click', main);
+    main();
+  </script>
+</body>
+</html>
